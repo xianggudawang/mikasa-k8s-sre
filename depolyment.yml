@@ -1,0 +1,102 @@
+# 文件名: deploy.yaml
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: sre-demo
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: python-app
+  namespace: sre-demo
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: python-app
+  template:
+    metadata:
+      labels:
+        app: python-app
+    spec:
+      containers:
+      - name: python-app
+        image: python-sre-app:v1
+        ports:
+        - containerPort: 5000
+        resources:
+          requests:
+            memory: "128Mi"
+            cpu: "100m"
+          limits:
+            memory: "256Mi"
+            cpu: "500m"
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 5000
+          initialDelaySeconds: 30
+          periodSeconds: 10
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: python-service
+  namespace: sre-demo
+spec:
+  type: NodePort
+  selector:
+    app: python-app
+  ports:
+  - port: 5000
+    targetPort: 5000
+    nodePort: 30000
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: python-app-hpa
+  namespace: sre-demo
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: python-app
+  minReplicas: 2
+  maxReplicas: 10
+  metrics:
+  - type: Resource
+    resource:
+      name: cpu
+      target:
+        type: Utilization
+        averageUtilization: 50
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: monitor-cron
+  namespace: sre-demo
+spec:
+  schedule: "*/5 * * * *"
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          containers:
+          - name: monitor
+            image: curlimages/curl:latest
+            command:
+            - /bin/sh
+            - -c
+            - |
+              echo "集群巡检报告 - $(date)"
+              echo "节点状态:"
+              kubectl get nodes
+              echo ""
+              echo "Pod状态:"
+              kubectl get pods -n sre-demo
+            env:
+            - name: KUBECONFIG
+              value: "/etc/kubernetes/admin.conf"
+          restartPolicy: OnFailure
